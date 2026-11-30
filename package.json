@@ -12,10 +12,12 @@
     "start": "next start"
   },
   "dependencies": {
+    "@nimiq/hub-api": "1.17.0",
     "@nimiq/mini-app-sdk": "^0.2.4",
     "chess.js": "^1.4.0",
     "lucide-react": "^0.468.0",
     "next": "^15.5.0",
+    "pleasenobugs": "0.5.0",
     "qrcode-generator": "2.0.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"

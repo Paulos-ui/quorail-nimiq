@@ -1,6 +1,7 @@
 "use client";
-import { createContext, useContext, useEffect, useState, useRef } from "react";
+import { createContext, useContext, useCallback, useEffect, useState, useRef } from "react";
 import { Sun, Moon, Globe2 } from "lucide-react";
+import FeedbackOverlay, { feedbackConfigured } from "./FeedbackOverlay";
 import { LocalCurrencySetting } from "./LocalCurrency";
 import { translate, type Language } from "@/lib/translations";
 const Context = createContext({
@@ -15,6 +16,11 @@ export function PreferenceControls() {
   const { tr, language, theme, resolved, setLanguage, setTheme } =
     useLanguage();
   const menu = useRef<HTMLDetailsElement>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const closeFeedback = useCallback(() => {
+    setFeedbackOpen(false);
+    menu.current?.querySelector("summary")?.focus();
+  }, []);
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
       if (menu.current && !menu.current.contains(event.target as Node))
@@ -70,8 +76,17 @@ export function PreferenceControls() {
             </select>
           </label>
           <LocalCurrencySetting />
+          {feedbackConfigured && (
+            <button type="button" className="button outline small" onClick={() => {
+              if (menu.current) menu.current.open = false;
+              setFeedbackOpen(true);
+            }}>
+              {{ en: "Feedback", es: "Comentarios", de: "Feedback", fr: "Donner un avis" }[language]}
+            </button>
+          )}
         </div>
       </details>
+      {feedbackOpen && <FeedbackOverlay onClose={closeFeedback} />}
     </div>
   );
 }
