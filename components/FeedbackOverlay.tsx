@@ -24,6 +24,8 @@ export default function FeedbackOverlay({ onClose }: { onClose: () => void }) {
       element.setAttribute("project", project);
       element.setAttribute("server", server);
       element.setAttribute("app-name", "Quorail");
+      // Keep the panel and its backdrop one distinct layer apart even with float-based CSS calc().
+      element.style.setProperty("--pnb-z", "1000");
       element.setAttribute("mode", "overlay");
       element.setAttribute("theme", "light");
       if (!insideNimiqPay()) {
