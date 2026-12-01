@@ -1,0 +1,5 @@
+.payment-mode { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; border:0; padding:0; margin:0 0 1.2rem; min-width:0; }
+.payment-mode legend { padding:0; margin-bottom:.45rem; font-size:.82rem; font-weight:650; color:var(--muted); }
+.payment-mode button { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; min-height:44px; border:1px solid var(--line); border-radius:2rem; padding:.45rem .85rem; background:transparent; color:var(--ink); font:inherit; font-size:.9rem; cursor:pointer; }
+.payment-mode button[aria-pressed=true] { color:#fff; background:#493581; border-color:#493581; }
+.payment-mode button:focus-visible { outline:3px solid #ae93fc; outline-offset:2px; }

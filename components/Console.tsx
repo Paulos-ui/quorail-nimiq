@@ -1,4 +1,5 @@
 "use client";
+import PaymentMode from "./PaymentMode";
 import { useLanguage as useUILanguage } from "./Preferences";
 import PaymentReceipt from "./PaymentReceipt";
 import PolygonUsdt from "./PolygonUsdt";
@@ -1436,7 +1437,7 @@ export default function Console() {
                             text={
                               p.hash
                                 ? short(p.hash)
-                                : "No transaction hash recorded. Check Nimiq Pay payment history."
+                                : "Wallet confirmation missing. Open Nimiq Pay history to check this transfer."
                             }
                           />
                         </p>
@@ -1603,14 +1604,11 @@ export default function Console() {
               </div>
             )}
             {modal === "add" && !editing && !demo && paymentAsset === "NIM" && (
-              <div className="asset-switch" role="group" aria-label="Payment mode">
-                {(["now", "plan"] as const).map(mode => (
-                  <button key={mode} type="button" className={sendMode === mode ? "active" : ""}
-                    aria-pressed={sendMode === mode} onClick={() => {setSendMode(mode); setFormError(""); setMessage("");}}>
-                    {ui(mode === "now" ? "Pay now" : "Plan with reserve")}
-                  </button>
-                ))}
-              </div>
+              <PaymentMode value={sendMode} label={ui} onChange={mode => {
+                setSendMode(mode);
+                setFormError("");
+                setMessage("");
+              }} />
             )}
             {modal === "add" && !editing && paymentAsset === "USDT" ? (
               <div className="modal-usdt"><p className="helper">Send USDT from a compatible Polygon wallet. NIM planning balances and reserves remain separate.</p><PolygonUsdt /></div>
@@ -2163,7 +2161,7 @@ export default function Console() {
                     <label>
                       {" "}
                       <Localized
-                        text={"Recover transaction from wallet history"}
+                        text={"Paste the matching hash from Nimiq Pay history"}
                       />{" "}
                       <input
                         placeholder={ui("64-character transaction hash")}

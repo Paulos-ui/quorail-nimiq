@@ -10,6 +10,7 @@ import {
   verifyPolygonUsdt,
   type EvmProvider,
 } from "@/lib/polygon-usdt";
+import PaymentMode, { type PaymentModeValue } from "./PaymentMode";
 import RequestInbox from "./RequestInbox";
 import ScanRecipientQR from "./ScanRecipientQR";
 type WalletWindow = Window & { ethereum?: EvmProvider };
@@ -63,6 +64,55 @@ export default function PolygonUsdt({inbox=false}:{inbox?:boolean}={}) {
   const [balance, setBalance] = useState("");
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
+  const [mode, setMode] = useState<PaymentModeValue>("now");
+  const [reserve, setReserve] = useState("0");
+  const [hasDraft, setHasDraft] = useState(false);
+  const draftKey = "quorail:polygon:draft:" + account.toLowerCase();
+  function saveDraft() {
+    try {
+      if (!isEvmAddress(to) || to.toLowerCase() === account.toLowerCase()) throw new Error();
+      parseUsdt(amount);
+      const target = formatUsdt(reserveUnits(reserve));
+      localStorage.setItem(draftKey, JSON.stringify({to, amount, reserve: target}));
+      setHasDraft(true);
+      setReserveNotice("Payment plan saved on this device.");
+    } catch {
+      setReserveNotice("Could not save the plan. Check the address, amounts and browser storage.");
+    }
+  }
+  function loadDraft() {
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+      if (!draft || !isEvmAddress(draft.to)) throw new Error();
+      parseUsdt(draft.amount);
+      reserveUnits(draft.reserve);
+      setTo(draft.to);
+      setAmount(draft.amount);
+      setReserve(draft.reserve);
+      setReserveNotice("Saved plan loaded. Review it before sending.");
+    } catch { setReserveNotice("Saved plan unavailable."); }
+  }
+  const [reserveNotice, setReserveNotice] = useState("");
+  function reserveUnits(input: string) {
+    if (/^0(?:\.0{1,6})?$/.test(input)) return 0n;
+    return parseUsdt(input);
+  }
+  function saveReserve() {
+    try {
+      const normalized = formatUsdt(reserveUnits(reserve));
+      localStorage.setItem("quorail:polygon:reserve:" + account.toLowerCase(), normalized);
+      setReserve(normalized);
+      setReserveNotice("Reserve saved for this wallet.");
+    } catch {
+      setReserveNotice("Could not save. Check storage and enter a reserve with up to 6 decimals.");
+    }
+  }
+  let room: bigint | undefined;
+  if (mode === "plan" && balance && amount) {
+    try {
+      room = reserveUnits(balance) - parseUsdt(amount) - reserveUnits(reserve);
+    } catch { /* Show the estimate once the amounts are complete. */ }
+  }
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [payment, setPayment] = useState<{
@@ -156,6 +206,9 @@ export default function PolygonUsdt({inbox=false}:{inbox?:boolean}={}) {
         active[0]?.toLowerCase() !== selected.toLowerCase()
       )
         throw new Error("Wallet changed. Reconnect to continue.");
+      setReserve(localStorage.getItem("quorail:polygon:reserve:" + selected.toLowerCase()) ?? "0");
+      setReserveNotice("");
+      setHasDraft(!!localStorage.getItem("quorail:polygon:draft:" + selected.toLowerCase()));
       setWallet(provider);
       setAccount(selected);
       setBalance(formatUsdt(value));
@@ -233,6 +286,13 @@ export default function PolygonUsdt({inbox=false}:{inbox?:boolean}={}) {
               );
               return;
             }
+            try {
+              const draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+              if (draft?.to?.toLowerCase() === to.toLowerCase() && parseUsdt(draft.amount) === units) {
+                localStorage.removeItem(draftKey);
+                setHasDraft(false);
+              }
+            } catch { /* The submitted receipt is already recorded. */ }
             setMessage(
               "Transaction submitted. Verify its receipt before sending another payment.",
             );
@@ -316,7 +376,7 @@ export default function PolygonUsdt({inbox=false}:{inbox?:boolean}={}) {
         <div>
           <div className="q-usdt-title">Send USDT</div>
           <div className="q-usdt-subtitle">
-            A second way to pay, alongside NIM
+            Polygon wallet payment
           </div>
         </div>
         <span className="q-usdt-tag">USDT · Polygon</span>
@@ -349,6 +409,8 @@ export default function PolygonUsdt({inbox=false}:{inbox?:boolean}={}) {
           </div>
           {!payment ? (
             <>
+              <PaymentMode value={mode} onChange={setMode} />
+              {mode === "plan" && hasDraft && <button type="button" className="text-link" onClick={loadDraft}>Load saved payment plan</button>}
               <label>
                 Recipient Polygon address
                 <input
@@ -368,15 +430,33 @@ export default function PolygonUsdt({inbox=false}:{inbox?:boolean}={}) {
                   placeholder="0.00"
                 />
               </label>
+              {mode === "plan" && <div className="q-usdt-grid">
+                <div>
+                  <label>Reserve target (USDT)
+                    <input inputMode="decimal" value={reserve} onChange={e => {setReserve(e.target.value); setReserveNotice("");}} />
+                  </label>
+                  <button type="button" className="button outline" onClick={saveReserve}>Save reserve</button>
+                  {reserveNotice && <p role="status">{reserveNotice}</p>}
+                </div>
+                <div aria-live="polite">
+                  <span className="q-usdt-subtitle">After this payment</span>
+                  {room === undefined ? <p>Enter the amount and reserve to preview.</p> :
+                    <p>{formatUsdt(room < 0n ? -room : room)} USDT {room < 0n ? "below" : "above"} reserve.</p>}
+                </div>
+              </div>}
               <p className="q-usdt-note">
                 USDT uses a Polygon 0x address, not a Nimiq NQ address or .nim
                 name. Review the recipient in your wallet before approval.
                 Network fees depend on wallet support.
               </p>
               <div className="q-usdt-actions">
+                {mode === "plan" && <button className="button outline" type="button"
+                  disabled={busy || !isEvmAddress(to) || room === undefined} onClick={saveDraft}>
+                  {hasDraft ? "Update saved plan" : "Save payment plan"}
+                </button>}
                 <button
                   className="button"
-                  disabled={busy || !isEvmAddress(to) || !amount}
+                  disabled={busy || !isEvmAddress(to) || !amount || (mode === "plan" && room === undefined)}
                   onClick={send}
                 >
                   Review USDT payment
