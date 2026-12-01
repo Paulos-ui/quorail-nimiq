@@ -121,6 +121,8 @@ export default function Console() {
   const [reserveInvalid, setReserveInvalid] = useState(false);
   const [recovery, setRecovery] = useState("");
   const [filter, setFilter] = useState("");
+  const [sendMode, setSendMode] = useState<"now" | "plan">("now");
+  const formSubmitting = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
   const edited = plan.payments.find((p) => p.id === editing);
@@ -129,7 +131,7 @@ export default function Console() {
   const payment = plan.payments.find((p) => p.id === selected);
   const total = forecast(balance ?? 0, plan);
   const impact = payment ? forecast(balance ?? 0, plan, payment) : null;
-  const unresolved = plan.payments.some((p) =>
+  const unresolved = plan.payments.find((p) =>
     ["submitting", "pending", "uncertain", "mismatch"].includes(p.status),
   );
   useEffect(() => {
@@ -358,22 +360,22 @@ export default function Console() {
       busyRef.current = false;
     }
   }
-  async function send() {
+  async function send(direct?: Payment) {
+    const p = direct ?? payment;
     if (!navigator.onLine) {
       setMessage("Reconnect before sending a payment.");
       return;
     }
     if (
-      !payment ||
+      !p ||
       demo ||
       !provider.current ||
       busyRef.current ||
-      !ack ||
+      (!direct && !ack) ||
       storageError
     )
       return;
-    const p = payment,
-      host = provider.current;
+    const host = provider.current;
     setBusy(true);
     busyRef.current = true;
     setMessage("");
@@ -391,7 +393,10 @@ export default function Console() {
               "Another Quorail window is processing this wallet.",
             );
           checkNetwork(network);
-          const latest = loadPlan(key);
+          const stored = loadPlan(key);
+          const latest = direct
+            ? validatePlan({ ...stored, payments: [...stored.payments, direct] })
+            : stored;
           const target = latest.payments.find((x) => x.id === p.id);
           if (!target || target.status !== "planned")
             throw new Error(
@@ -442,6 +447,10 @@ export default function Console() {
             ),
           };
           update(claimed, true);
+          if (direct) {
+            setModal(null);
+            setTab("Activity");
+          }
           let hash: string;
           try {
             hash = await host.sendBasicTransaction({
@@ -579,8 +588,11 @@ export default function Console() {
     }, 12000);
     return () => clearInterval(timer);
   }, [demo, address, network, storageError]);
+  const directSend = sendMode === "now" && !editing && !demo;
   async function addPayment(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (formSubmitting.current || busyRef.current) return;
+    formSubmitting.current = true;
     setFormError("");
     try {
       const d = new FormData(e.currentTarget);
@@ -614,6 +626,7 @@ export default function Console() {
         throw new Error("Payment amount must be greater than zero.");
       if (normalAddress(recipient) === normalAddress(address))
         throw new Error("Use a recipient other than your planning account.");
+      const due = directSend ? dateAfter(0) : String(d.get("due"));
       const p: Payment = {
         id: editing || crypto.randomUUID(),
         title: String(d.get("title")).trim(),
@@ -621,17 +634,21 @@ export default function Console() {
         note: isNimName(typedRecipient) ? `nim-name:${normalizeNimName(typedRecipient)}` : undefined,
         amount,
         fee,
-        due: String(d.get("due")),
-        priority: d.get("priority") as Payment["priority"],
+        due,
+        priority: directSend ? "normal" : d.get("priority") as Payment["priority"],
         recurrence:
-          d.get("recurrence") === "once"
+          directSend || d.get("recurrence") === "once"
             ? undefined
             : (d.get("recurrence") as Payment["recurrence"]),
-        anchorDay: Number(String(d.get("due")).slice(-2)),
+        anchorDay: Number(due.slice(-2)),
         seriesId: edited?.seriesId,
         status: "planned",
         created: new Date().toISOString(),
       };
+      if (directSend) {
+        await send(p);
+        return;
+      }
       const next = validatePlan({
         ...planRef.current,
         payments: editing
@@ -646,6 +663,8 @@ export default function Console() {
     } catch (e) {
       setFormError(errorMessage(e));
       setMessage(errorMessage(e));
+    } finally {
+      formSubmitting.current = false;
     }
   }
   function settings(e: FormEvent<HTMLFormElement>) {
@@ -733,7 +752,7 @@ export default function Console() {
         <button type="button" className={tab === "Payments" ? "dock-item selected" : "dock-item"} aria-current={tab === "Payments" ? "page" : undefined} onClick={() => { setTab("Payments"); setSelected(null); setSendChooser(false); }}><ListChecks size={21}/><span>{tr("Payments")}</span></button>
         <button type="button" className={tab === "Activity" ? "dock-item selected" : "dock-item"} aria-current={tab === "Activity" ? "page" : undefined} onClick={() => { setTab("Activity"); setSelected(null); setSendChooser(false); }}><History size={21}/><span>{tr("Activity")}</span></button>
       </nav>
-      {sendChooser && <div className="quorail-send-layer"><button className="quorail-send-scrim" aria-label="Close send options" onClick={() => setSendChooser(false)}/><section className="quorail-send-menu" aria-label="Choose payment asset"><div className="quorail-send-menu-head"><img src="/quorail-mark.svg" width="29" height="29" alt=""/><strong>{ui("Choose how to pay")}</strong><button type="button" aria-label="Close" onClick={() => setSendChooser(false)}><X size={19}/></button></div><button type="button" onClick={() => {setSendChooser(false);setPaymentAsset("NIM");setTab("Payments");setSelected(null);if(ready){setEditing(null);setModal("add");}}}><span className="quorail-asset-icon">N</span><span><strong>NIM</strong><small>{ui("Nimiq Pay payment")}</small></span><ArrowRight size={18}/></button><button type="button" onClick={() => {setSendChooser(false);setPaymentAsset("USDT");setTab("Payments");setSelected(null);}}><span className="quorail-asset-icon usdt">₮</span><span><strong>USDT</strong><small>{ui("Polygon wallet payment")}</small></span><ArrowRight size={18}/></button><p>{ui("Every transfer requires approval in the relevant wallet.")}</p></section></div>}
+      {sendChooser && <div className="quorail-send-layer"><button className="quorail-send-scrim" aria-label="Close send options" onClick={() => setSendChooser(false)}/><section className="quorail-send-menu" aria-label="Choose payment asset"><div className="quorail-send-menu-head"><img src="/quorail-mark.svg" width="29" height="29" alt=""/><strong>{ui("Choose how to pay")}</strong><button type="button" aria-label="Close" onClick={() => setSendChooser(false)}><X size={19}/></button></div><button type="button" onClick={() => {setSendChooser(false);setPaymentAsset("NIM");setTab("Payments");setSelected(null);if(ready){setEditing(null);setSendMode("now");setMessage("");setModal("add");}}}><span className="quorail-asset-icon">N</span><span><strong>NIM</strong><small>{ui("Nimiq Pay payment")}</small></span><ArrowRight size={18}/></button><button type="button" onClick={() => {setSendChooser(false);setPaymentAsset("USDT");setTab("Payments");setSelected(null);}}><span className="quorail-asset-icon usdt">₮</span><span><strong>USDT</strong><small>{ui("Polygon wallet payment")}</small></span><ArrowRight size={18}/></button><p>{ui("Every transfer requires approval in the relevant wallet.")}</p></section></div>}
       <aside className="sidebar">
         <Brand />
         <div className="sidebar-label">
@@ -887,6 +906,8 @@ export default function Console() {
                 className="button dark"
                 onClick={() => {
                   setEditing(null);
+                  setSendMode("now");
+                  setMessage("");
                   setModal("add");
                 }}
                 disabled={busy || storageError}
@@ -1017,10 +1038,10 @@ export default function Console() {
                   </span>
                   <button
                     className="text-link"
-                    onClick={() => setTab("Activity")}
+                    onClick={() => { setTab("Activity"); setSelected(unresolved.id); }}
                   >
                     {" "}
-                    <Localized text={"View activity"} />{" "}
+                    <Localized text={"View payment"} />{" "}
                   </button>
                 </div>
               )}
@@ -1332,6 +1353,8 @@ export default function Console() {
                         className="text-link"
                         onClick={() => {
                           setEditing(null);
+                          setSendMode("plan");
+                          setMessage("");
                           setModal("add");
                         }}
                       >
@@ -1544,7 +1567,7 @@ export default function Console() {
                 <Localized
                   text={
                     modal === "add"
-                      ? "MAKE IT PART OF THE PLAN"
+                      ? directSend ? "QUORAIL" : "MAKE IT PART OF THE PLAN"
                       : "SET YOUR PERSPECTIVE"
                   }
                 />
@@ -1563,7 +1586,7 @@ export default function Console() {
                   modal === "add"
                     ? editing
                       ? "Refine your commitment."
-                      : "A new commitment."
+                      : directSend ? "Send payment" : "A new commitment."
                     : "Your planning preferences."
                 }
               />
@@ -1577,6 +1600,16 @@ export default function Console() {
               <div className="asset-switch" role="group" aria-label="Choose payment currency">
                 <button type="button" className={paymentAsset === "NIM" ? "active" : ""} aria-pressed={paymentAsset === "NIM"} onClick={() => setPaymentAsset("NIM")}>NIM <small>Nimiq</small></button>
                 <button type="button" className={paymentAsset === "USDT" ? "active" : ""} aria-pressed={paymentAsset === "USDT"} onClick={() => setPaymentAsset("USDT")}>USDT <small>Polygon</small></button>
+              </div>
+            )}
+            {modal === "add" && !editing && !demo && paymentAsset === "NIM" && (
+              <div className="asset-switch" role="group" aria-label="Payment mode">
+                {(["now", "plan"] as const).map(mode => (
+                  <button key={mode} type="button" className={sendMode === mode ? "active" : ""}
+                    aria-pressed={sendMode === mode} onClick={() => {setSendMode(mode); setFormError(""); setMessage("");}}>
+                    {ui(mode === "now" ? "Pay now" : "Plan with reserve")}
+                  </button>
+                ))}
               </div>
             )}
             {modal === "add" && !editing && paymentAsset === "USDT" ? (
@@ -1616,7 +1649,7 @@ export default function Console() {
                   />
                 </label>
                 <ScanRecipientQR network="NIM" onRecipient={(recipient) => { if (recipientInput.current) recipientInput.current.value = recipient; setRecipientName(recipient); setRecipientLookup(""); setFormError(""); }} />
-                <p className="helper">Names are resolved using the community-run Pigeon registry. Quorail saves the actual wallet address. Confirm the full recipient address in Nimiq Pay.</p>
+                {!directSend && <p className="helper">Names are resolved using the community-run Pigeon registry. Quorail saves the actual wallet address. Confirm the full recipient address in Nimiq Pay.</p>}
                 {isNimName(recipientName) && <button type="button" className="button outline" onClick={async () => {
                   setRecipientLookup("Checking name…");
                   try {
@@ -1649,6 +1682,7 @@ export default function Console() {
                     />
                   </label>
                 </div>
+                {!directSend && <>
                 <div className="form-grid">
                   <label>
                     {tr("Due date")}
@@ -1697,14 +1731,15 @@ export default function Console() {
                     }
                   />{" "}
                 </p>
+                </>}
                 {formError && (
                   <p className="form-message mobile-form-error" role="alert">
                     <Localized text={formError} />
                   </p>
                 )}
-                <button className="button dark full" type="submit">
+                <button className="button dark full" type="submit" disabled={busy || (directSend && (storageError || !provider.current))}>
                   <Localized
-                    text={editing ? tr("Save payment") : tr("Add to my plan")}
+                    text={directSend ? ui("Send") : editing ? tr("Save payment") : tr("Add to my plan")}
                   />
                   <Localized text={" "} />
                   <Plus size={17} />
@@ -1878,13 +1913,12 @@ export default function Console() {
                             setMessage("");
                           } catch {
                             setReserveInvalid(true);
-                            setMessage(
-                              "Enter a non-negative reserve with at most 5 decimals.",
-                            );
+                            // Keep validation next to the reserve field.
                           }
                         }}
                       />
                     </label>
+                    {reserveInvalid && <p role="alert">{ui("Enter a non-negative reserve with at most 5 decimals.")}</p>}
                     <p className="helper">
                       {" "}
                       <Localized
@@ -2043,14 +2077,14 @@ export default function Console() {
                 )}
                 <button
                   className="button dark full"
-                  onClick={payment.id.startsWith("request:") ? () => {setSelected(null);setTab("Payments");setPaymentAsset("NIM");} : send}
+                  onClick={payment.id.startsWith("request:") ? () => {setSelected(null);setTab("Payments");setPaymentAsset("NIM");} : () => send()}
                   disabled={
                     demo ||
                     busy ||
                     (!payment.id.startsWith("request:") && (!ack || !canFundPayment(balance, impact.cost))) ||
                     reserveInvalid ||
                     balance === null ||
-                    unresolved ||
+                    !!unresolved ||
                     storageError
                   }
                 >
